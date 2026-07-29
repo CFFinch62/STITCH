@@ -1,6 +1,14 @@
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QColor, QFont
-from PyQt6.QtWidgets import QLabel, QLineEdit, QPlainTextEdit, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 
 class TerminalPane(QWidget):
@@ -14,9 +22,24 @@ class TerminalPane(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
+        header = QWidget()
+        header.setObjectName("consoleHeader")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(6, 3, 6, 3)
+        header_layout.setSpacing(6)
+
         self.label = QLabel("CONSOLE / TERMINAL")
-        self.label.setContentsMargins(6, 3, 6, 3)
-        layout.addWidget(self.label)
+        header_layout.addWidget(self.label)
+
+        header_layout.addStretch()
+
+        self.clear_button = QPushButton("Clear")
+        self.clear_button.setFixedHeight(24)
+        self.clear_button.setToolTip("Clear the console output")
+        self.clear_button.clicked.connect(self.clear)
+        header_layout.addWidget(self.clear_button)
+
+        layout.addWidget(header)
 
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
@@ -46,9 +69,15 @@ class TerminalPane(QWidget):
     def apply_theme(self, theme) -> None:
         self.setStyleSheet(
             f"QWidget {{ background-color: {theme.terminal_background}; color: {theme.terminal_foreground}; }}"
+            f"#consoleHeader {{ background-color: {theme.panel_background}; "
+            f"border-bottom: 1px solid {theme.panel_border}; }}"
             f"QLabel {{ background-color: {theme.panel_background}; color: {theme.foreground}; "
-            f"border-bottom: 1px solid {theme.panel_border}; font-weight: bold; }}"
+            f"font-weight: bold; }}"
             f"QLineEdit, QPlainTextEdit {{ background-color: {theme.terminal_background}; color: {theme.terminal_foreground}; border: 1px solid {theme.panel_border}; }}"
+            f"QPushButton {{ background-color: {theme.button_background}; "
+            f"color: {theme.button_foreground}; "
+            f"border: 1px solid {theme.input_border}; padding: 2px 8px; }}"
+            f"QPushButton:hover {{ background-color: {theme.button_hover}; }}"
         )
         palette = self.output.palette()
         palette.setColor(self.output.backgroundRole(), QColor(theme.terminal_background))

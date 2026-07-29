@@ -214,8 +214,14 @@ class MainWindow(QMainWindow):
         # ── Theme menu ───────────────────────────────────────────────
         theme_menu = menubar.addMenu("&Theme")
         self.theme_actions = {}
+        previous_is_dark = None
         for theme_name in self.theme_manager.available_themes():
-            action = theme_menu.addAction(theme_name.replace("_", " ").title())
+            is_dark = self.theme_manager.is_dark(theme_name)
+            if previous_is_dark is not None and is_dark != previous_is_dark:
+                theme_menu.addSeparator()
+            previous_is_dark = is_dark
+
+            action = theme_menu.addAction(self.theme_manager.theme_display_name(theme_name))
             action.setCheckable(True)
             action.triggered.connect(
                 lambda checked, name=theme_name: self._set_theme(name)
@@ -243,8 +249,6 @@ class MainWindow(QMainWindow):
         toolbar.addAction("▶ Run", self._run_code)
         toolbar.addAction("🧪 Test", self._run_test)
         toolbar.addAction("🔍 Check", self._run_check)
-        toolbar.addSeparator()
-        toolbar.addAction("Clear Console", self.terminal.clear)
 
         extra_widget = self.language_provider.create_toolbar_widget(toolbar)
         if extra_widget is not None:

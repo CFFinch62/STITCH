@@ -33,8 +33,10 @@ For a full walkthrough of every feature, see **[USER_GUIDE.md](USER_GUIDE.md)**.
   packages ("stitches") without leaving the IDE
 - **Documentation viewer** — an embedded language quick-reference plus
   `frankiec docs` output for the current file
-- **Six built-in themes** — dark, light, grey, solarized light/dark, and
-  high contrast
+- **16 built-in themes** — 10 dark (Dark, Grey, Solarized Dark, High
+  Contrast, Dracula, Nord, One Dark, Monokai, Gruvbox Dark, Tokyo Night) and
+  6 light (Light, Solarized Light, GitHub Light, One Light, Gruvbox Light,
+  Nord Light)
 - File browser with bookmarks and history, tabbed editing, Find/Replace,
   and window/layout persistence across restarts
 

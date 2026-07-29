@@ -53,8 +53,8 @@ The main window is split into four regions:
   **Docs**. Toggle it with **View → Toggle Bottom Panel**, and switch its
   position with **View → Bottom Panel Below/Right**.
 - **Menu bar & toolbar** — File, Edit, Frankie, View, Theme, and Help menus;
-  a toolbar with New/Open/Save, Run/Test/Check buttons, a "Clear Console"
-  button, and the execution mode selector.
+  a toolbar with New/Open/Save, Run/Test/Check buttons, and the execution
+  mode selector.
 - **Status bar** — current cursor position (`Ln X, Col Y`) and the Frankie
   version label.
 
@@ -87,7 +87,8 @@ automatically triggers a background `frankiec check` — see
 Stitch drives the real `frankiec` command-line tool via `QProcess` — output
 streams live into the **Console** tab exactly as it would in a terminal,
 including support for programs that call `input()` (type into the console's
-input line and press Enter to send it to the running process's stdin).
+input line and press Enter to send it to the running process's stdin). A
+**Clear** button in the Console tab's own header wipes its output.
 
 There are six execution modes, selectable from the **Frankie** menu, the
 toolbar's mode dropdown, or their keyboard shortcuts:
@@ -219,10 +220,19 @@ The **Docs** tab has two modes, switchable from its dropdown:
 
 ## Themes
 
-**Theme** menu → choose from **Dark**, **Light**, **Grey**, **Solarized
-Light**, **Solarized Dark**, or **High Contrast**. The active theme applies
-to every panel (editor, console, diagnostics, REPL, stitch manager, docs)
-and is remembered across restarts.
+The **Theme** menu lists 16 themes, grouped by a separator into dark and
+light halves:
+
+- **Dark** (10): Dark, Grey, Solarized Dark, High Contrast, Dracula, Nord,
+  One Dark, Monokai, Gruvbox Dark, Tokyo Night
+- **Light** (6): Light, Solarized Light, GitHub Light, One Light, Gruvbox
+  Light, Nord Light
+
+Most of these reproduce well-known editor color schemes (Dracula, Nord,
+One Dark/Light, Monokai, Gruvbox, GitHub) so the syntax-highlighting colors
+should look familiar if you've used them elsewhere. The active theme
+applies to every panel (editor, console, diagnostics, REPL, stitch manager,
+docs) and is remembered across restarts.
 
 ## Keyboard Shortcuts
 

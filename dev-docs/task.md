@@ -1,7 +1,22 @@
 # STITCH IDE — Task Tracker
 
-> Updated 2026-07-29 (session 2). See `implementation_notes.md` for the
+> Updated 2026-07-29 (session 3). See `implementation_notes.md` for the
 > coding-level detail behind each item.
+
+## Session 3: Branding & Themes
+- [x] README.md rewritten to be STITCH/Frankie-specific, with the new
+      `stitch_banner.svg` embedded
+- [x] USER_GUIDE.md created — full feature walkthrough
+- [x] `stitch_icon.svg` wired in as the app/window icon (`main.py`)
+- [x] Expanded the theme system from 6 to 16 themes (`app/themes.py`):
+      added Dracula, Nord, One Dark, Monokai, Gruvbox Dark, Tokyo Night
+      (dark) and GitHub Light, One Light, Gruvbox Light, Nord Light
+      (light). Added `ThemeManager.theme_display_name()`/`is_dark()` and
+      fixed the Theme menu to use real display names instead of
+      title-casing the dict key (was about to mislabel "GitHub Light" as
+      "Github Light"); menu now separates dark/light groups visually.
+      Verified: all 16 themes' colors parse as valid `QColor`s, and cycling
+      `MainWindow` through every theme applies cleanly with no errors.
 
 ## Phase 1: Project Scaffolding
 - [x] Copy BASE files to STITCH directory
