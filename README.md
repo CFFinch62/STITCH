@@ -4,11 +4,12 @@
 
 # Stitch IDE
 
-**Stitch IDE** is a dedicated development environment for **Frankie**, a
-multi-language-fusion scripting language that borrows the best syntax from
-Ruby, Python, R, and Fortran. Stitch wraps Frankie's existing compiler,
-formatter, linter, test runner, and REPL in a native PyQt6 desktop shell so
-you never have to leave the editor to run, test, lint, or format your code.
+**Stitch IDE** is a dedicated development environment for
+[**Frankie**](https://github.com/atejada/Frankie), a multi-language-fusion
+scripting language that borrows the best syntax from Ruby, Python, R, and
+Fortran. Stitch wraps Frankie's existing compiler, formatter, linter, test
+runner, and REPL in a native PyQt6 desktop shell so you never have to leave
+the editor to run, test, lint, or format your code.
 
 Stitch is built on top of **BASE**, a lightweight, extensible IDE skeleton
 shared across this repo's family of language-specific IDEs.
