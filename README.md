@@ -1,66 +1,89 @@
-# Base IDE
+<p align="center">
+  <img src="stitch_banner.svg" alt="Stitch IDE" width="100%">
+</p>
 
-A lightweight, extensible PyQt6 IDE skeleton for building language-specific editors on top of a shared shell.
+# Stitch IDE
+
+**Stitch IDE** is a dedicated development environment for **Frankie**, a
+multi-language-fusion scripting language that borrows the best syntax from
+Ruby, Python, R, and Fortran. Stitch wraps Frankie's existing compiler,
+formatter, linter, test runner, and REPL in a native PyQt6 desktop shell so
+you never have to leave the editor to run, test, lint, or format your code.
+
+Stitch is built on top of **BASE**, a lightweight, extensible IDE skeleton
+shared across this repo's family of language-specific IDEs.
+
+For a full walkthrough of every feature, see **[USER_GUIDE.md](USER_GUIDE.md)**.
 
 ## Features
-- Top menu bar (File, Edit, View, Theme)
-- Toolbar
-- Left file browser with navigation controls and bookmarks
-- Tabbed editor area with line numbers, current-line highlight, and a syntax-highlighting hook
-- Find/Replace dialog (Ctrl+F)
-- Console/terminal panel, clearly labeled, with an input line wired to the active language provider
-- Status bar with cursor position
-- Generic open/save workflow with error dialogs on failure
-- Window size, splitter layout, and theme persisted across restarts
 
-## Run
+- **Full Frankie syntax highlighting** — keywords, builtins, strings with
+  `#{}` interpolation, heredocs, symbols, the pipe operator (`|>`), and more
+- **One-click execution modes** — Run, Test, Check (lint), Format, Build (to
+  Python), and Bundle (self-contained `.py`), all via a toolbar mode
+  selector or the **Frankie** menu
+- **Smart auto-indent/dedent** — typing `if`, `def`, `while`, a trailing
+  `do |x|`, etc. indents the next line automatically; `end`, `else`,
+  `elsif`, `when`, `rescue`, and `ensure` dedent themselves back into place
+- **Diagnostics panel** — runs `frankiec check` on save, lists errors and
+  warnings with click-to-jump line navigation
+- **Interactive REPL tab** — a persistent `frankiec repl` session with
+  input history (Up/Down arrows)
+- **Stitch Manager panel** — browse, install, verify, and update Frankie
+  packages ("stitches") without leaving the IDE
+- **Documentation viewer** — an embedded language quick-reference plus
+  `frankiec docs` output for the current file
+- **Six built-in themes** — dark, light, grey, solarized light/dark, and
+  high contrast
+- File browser with bookmarks and history, tabbed editing, Find/Replace,
+  and window/layout persistence across restarts
+
+## Requirements
+
+- Python 3.10+
+- PyQt6 (installed automatically by `setup.sh`)
+- A working Frankie installation — Stitch looks for `frankiec` on your
+  `PATH` first, then falls back to a known local path (see
+  **[USER_GUIDE.md § Configuring the Frankie path](USER_GUIDE.md#configuring-the-frankie-path)**
+  if neither applies to your machine)
+
+## Quick start
+
 ```bash
-cd /home/chuck/Dropbox/Programming/Languages_and_Code/Programming_Projects/Programming_Tools/IDES/Base_IDE
+cd "IDE_Suite 2/STITCH"
 ./run.sh
 ```
-`run.sh` creates `venv/` and installs requirements automatically (via
-`setup.sh`) on first run, then launches the app. Run `./setup.sh` directly
-if you just want to (re)provision the environment without launching.
+
+`run.sh` provisions `venv/` and installs dependencies automatically on
+first run (via `setup.sh`), then launches Stitch IDE. Run `./setup.sh`
+directly if you just want to (re)provision the environment without
+launching the app.
 
 ## Build a standalone binary
+
 ```bash
 source venv/bin/activate
 python build.py
 ```
-Produces a self-contained app in `dist/<APP_NAME>/` via PyInstaller. When
-forking this skeleton for a language IDE, update `APP_NAME` in `build.py`
-and add `--add-data` entries for any icon/banner assets the fork bundles
-(see LUNA/build.py for a worked example).
 
-## Adding a language
-Everything language-specific goes through `app/language.py`'s `LanguageProvider`
-interface. To add a language:
+Produces a self-contained app in `dist/StitchIDE/` via PyInstaller.
 
-1. Subclass `LanguageProvider` (see `PlainTextLanguageProvider` for the default, inert example):
-   - `name` — display name shown as the editor's language label.
-   - `file_extensions` — extensions this provider should be associated with.
-   - `create_highlighter(document, syntax_colors)` — return a `QSyntaxHighlighter`.
-     Subclass `RuleBasedHighlighter` in `app/syntax.py` for a quick regex-rule
-     highlighter driven by the active theme's colors, or write your own.
-   - `run(source, terminal)` — execute the active editor's contents (e.g. shell
-     out to a compiler/interpreter) and write output via `terminal.write(...)`.
-   - `handle_input(text, terminal)` — optional; handle a line typed into the
-     console's input field (e.g. forward to a running REPL's stdin).
-   - `create_toolbar_widget(parent)` — optional; return a `QWidget` appended to
-     the toolbar (e.g. a runtime/backend picker when a language supports more
-     than one interpreter or compiler — see BLADE/app/basic_language.py).
-2. In `app/main_window.py`, replace `self.language_provider = PlainTextLanguageProvider()`
-   with an instance of your subclass.
+## Project layout
 
-No other files need to change — the editor, terminal, and menus already call
-through `self.language_provider` for execution, input handling, and highlighting.
-
-`setup.sh` and `run.sh` need no changes when forking. In `build.py`, update
-`APP_NAME` and add `--add-data` entries for any bundled icon/banner assets.
-
-## Other extension points
-- Expand the file browser with project management features such as new folders, rename, and delete.
-- Add a preferences dialog for editor font size, tab width, etc.
+```
+app/
+  frankie_language.py   Language provider — highlighting, run/test/check/fmt/build/bundle
+  editor.py              Code editor: line numbers, auto-indent/dedent, find/replace hooks
+  main_window.py         Menus, toolbar, panel layout, keyboard shortcuts
+  diagnostics_panel.py   frankiec check results, click-to-jump
+  repl_widget.py         Persistent frankiec repl session
+  stitch_manager.py      Stitch (package) manager panel
+  doc_viewer.py          Quick reference + frankiec docs viewer
+  themes.py              Theme definitions and the ThemeManager
+  file_browser.py, find_replace.py, terminal.py, syntax.py, language.py
+examples/                Sample .fk programs to open on first launch
+```
 
 ## License
+
 MIT — see [LICENSE](LICENSE).
