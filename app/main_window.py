@@ -21,6 +21,8 @@ from app.file_browser import FileBrowserWidget
 from app.find_replace import FindReplaceDialog
 from app.frankie_language import FrankieLanguageProvider
 from app.language import LanguageProvider
+from app.settings import SettingsManager
+from app.settings_dialog import SettingsDialog
 from app.terminal import TerminalPane
 from app.themes import ThemeManager
 from app.repl_widget import ReplWidget
@@ -38,6 +40,7 @@ class MainWindow(QMainWindow):
         self.theme_manager = ThemeManager(self)
         self.language_provider: LanguageProvider = FrankieLanguageProvider()
         self._settings = QSettings("StitchIDE", "Stitch IDE")
+        self.settings_manager = SettingsManager()
         self._setup_ui()
         self._setup_menus()
         self._setup_toolbar()
@@ -90,6 +93,7 @@ class MainWindow(QMainWindow):
         self.bottom_tabs.setMinimumHeight(160)
 
         self.terminal = TerminalPane(self)
+        self.terminal.apply_settings(self.settings_manager.settings.terminal)
         self.bottom_tabs.addTab(self.terminal, "Console")
 
         self.diagnostics = DiagnosticsPanel(self)
@@ -138,14 +142,54 @@ class MainWindow(QMainWindow):
 
         # ── Edit menu ────────────────────────────────────────────────
         edit_menu = menubar.addMenu("&Edit")
+
+        undo_action = edit_menu.addAction("&Undo")
+        undo_action.setShortcut(QKeySequence.StandardKey.Undo)
+        undo_action.triggered.connect(self._undo)
+
+        redo_action = edit_menu.addAction("&Redo")
+        redo_action.setShortcut(QKeySequence.StandardKey.Redo)
+        redo_action.triggered.connect(self._redo)
+
+        edit_menu.addSeparator()
+
+        cut_action = edit_menu.addAction("Cu&t")
+        cut_action.setShortcut(QKeySequence.StandardKey.Cut)
+        cut_action.triggered.connect(self._cut)
+
+        copy_action = edit_menu.addAction("&Copy")
+        copy_action.setShortcut(QKeySequence.StandardKey.Copy)
+        copy_action.triggered.connect(self._copy)
+
+        paste_action = edit_menu.addAction("&Paste")
+        paste_action.setShortcut(QKeySequence.StandardKey.Paste)
+        paste_action.triggered.connect(self._paste)
+
+        edit_menu.addSeparator()
+
         find_action = edit_menu.addAction("&Find / Replace...")
         find_action.setShortcut(QKeySequence.StandardKey.Find)
         find_action.triggered.connect(self._open_find_replace)
 
         edit_menu.addSeparator()
-        comment_action = edit_menu.addAction("Toggle &Comment")
+
+        indent_action = edit_menu.addAction("&Indent Selection")
+        indent_action.setShortcut("Ctrl+]")
+        indent_action.triggered.connect(self._indent_selection)
+
+        dedent_action = edit_menu.addAction("&Dedent Selection")
+        dedent_action.setShortcut("Ctrl+[")
+        dedent_action.triggered.connect(self._dedent_selection)
+
+        comment_action = edit_menu.addAction("Co&mment Selection")
         comment_action.setShortcut(QKeySequence("Ctrl+/"))
-        comment_action.triggered.connect(self._toggle_comment)
+        comment_action.triggered.connect(self._comment_selection)
+
+        edit_menu.addSeparator()
+
+        prefs_action = edit_menu.addAction("&Preferences...")
+        prefs_action.setShortcut("Ctrl+,")
+        prefs_action.triggered.connect(self._show_preferences)
 
         # ── Frankie menu ─────────────────────────────────────────────
         frankie_menu = menubar.addMenu("F&rankie")
@@ -274,6 +318,7 @@ class MainWindow(QMainWindow):
         editor = CodeEditor(self)
         self._apply_theme_to_widget(editor)
         editor.set_language_provider(self.language_provider)
+        editor.apply_settings(self.settings_manager.settings.editor)
         editor.cursorPositionChanged.connect(self._update_cursor_position)
         editor.set_initial_text("# Start typing Frankie code here\n\n")
         index = self.tabs.addTab(editor, "untitled.fk")
@@ -306,6 +351,7 @@ class MainWindow(QMainWindow):
         editor = CodeEditor(self, file_path=path)
         self._apply_theme_to_widget(editor)
         editor.set_language_provider(self.language_provider)
+        editor.apply_settings(self.settings_manager.settings.editor)
         editor.cursorPositionChanged.connect(self._update_cursor_position)
         try:
             editor.load_from_file(path)
@@ -485,46 +531,6 @@ class MainWindow(QMainWindow):
             editor.setTextCursor(cursor)
             editor.centerCursor()
 
-    def _toggle_comment(self) -> None:
-        """Toggle # comment on selected lines."""
-        editor = self._current_editor()
-        if editor is None:
-            return
-        cursor = editor.textCursor()
-        if not cursor.hasSelection():
-            # Comment current line
-            cursor.movePosition(cursor.MoveOperation.StartOfBlock)
-            cursor.movePosition(
-                cursor.MoveOperation.EndOfBlock, cursor.MoveMode.KeepAnchor
-            )
-        start = cursor.selectionStart()
-        end = cursor.selectionEnd()
-        cursor.setPosition(start)
-        cursor.movePosition(cursor.MoveOperation.StartOfBlock)
-        cursor.setPosition(end, cursor.MoveMode.KeepAnchor)
-        cursor.movePosition(
-            cursor.MoveOperation.EndOfBlock, cursor.MoveMode.KeepAnchor
-        )
-        text = cursor.selectedText()
-        # QPlainTextEdit uses \u2029 as paragraph separator
-        lines = text.split("\u2029")
-        all_commented = all(l.lstrip().startswith("#") for l in lines if l.strip())
-        if all_commented:
-            new_lines = []
-            for l in lines:
-                idx = l.find("# ")
-                if idx >= 0:
-                    new_lines.append(l[:idx] + l[idx + 2:])
-                else:
-                    idx = l.find("#")
-                    if idx >= 0:
-                        new_lines.append(l[:idx] + l[idx + 1:])
-                    else:
-                        new_lines.append(l)
-        else:
-            new_lines = ["# " + l if l.strip() else l for l in lines]
-        cursor.insertText("\u2029".join(new_lines))
-
     # ── UI helpers ────────────────────────────────────────────────────────
 
     def _update_cursor_position(self) -> None:
@@ -539,6 +545,59 @@ class MainWindow(QMainWindow):
 
     def _open_find_replace(self) -> None:
         self.find_replace_dialog.open_for_editor(self._current_editor())
+
+    def _undo(self) -> None:
+        editor = self._current_editor()
+        if editor is not None:
+            editor.undo()
+
+    def _redo(self) -> None:
+        editor = self._current_editor()
+        if editor is not None:
+            editor.redo()
+
+    def _cut(self) -> None:
+        editor = self._current_editor()
+        if editor is not None:
+            editor.cut()
+
+    def _copy(self) -> None:
+        editor = self._current_editor()
+        if editor is not None:
+            editor.copy()
+
+    def _paste(self) -> None:
+        editor = self._current_editor()
+        if editor is not None:
+            editor.paste()
+
+    def _indent_selection(self) -> None:
+        editor = self._current_editor()
+        if editor is not None:
+            editor.indent_selection()
+
+    def _dedent_selection(self) -> None:
+        editor = self._current_editor()
+        if editor is not None:
+            editor.dedent_selection()
+
+    def _comment_selection(self) -> None:
+        editor = self._current_editor()
+        if editor is not None:
+            editor.comment_selection()
+
+    def _show_preferences(self) -> None:
+        dialog = SettingsDialog(self.settings_manager, self.theme_manager, self)
+        dialog.settings_applied.connect(self._apply_settings_to_open_widgets)
+        dialog.exec()
+
+    def _apply_settings_to_open_widgets(self) -> None:
+        editor_settings = self.settings_manager.settings.editor
+        for index in range(self.tabs.count()):
+            widget = self.tabs.widget(index)
+            if isinstance(widget, CodeEditor):
+                widget.apply_settings(editor_settings)
+        self.terminal.apply_settings(self.settings_manager.settings.terminal)
 
     def _show_about(self) -> None:
         about_box = QMessageBox(self)
@@ -589,6 +648,7 @@ class MainWindow(QMainWindow):
             widget = self.tabs.widget(index)
             if isinstance(widget, CodeEditor):
                 self._apply_theme_to_widget(widget)
+        self._update_theme_menu_selection()
 
     def _apply_theme_to_widget(self, widget) -> None:
         self.theme_manager.apply_to_widget(widget)

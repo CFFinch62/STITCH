@@ -71,6 +71,14 @@ python build.py
 
 Produces a self-contained app in `dist/StitchIDE/` via PyInstaller.
 
+## Themes
+Themes are JSON files in `themes/`, picked from the Theme menu (grouped
+dark/light, as before) or Edit → Preferences → Theme. All of Stitch's
+original 16 themes carried over unchanged, plus 3 more (Rosé Pine,
+Everforest Dark, Ayu Dark) — 19 total. Drop your own `<name>.json` into
+`~/.config/stitch_ide/themes/` to add a custom one; any color field you
+don't specify falls back to the Dark theme's value.
+
 ## Project layout
 
 ```
