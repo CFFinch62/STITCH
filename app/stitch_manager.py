@@ -7,9 +7,9 @@ one-click install/update/verify via frankiec stitch subcommands.
 from __future__ import annotations
 
 import os
-import shutil
 from typing import Optional
 
+from app import frankie_cli
 from PyQt6.QtCore import QProcess, Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
@@ -24,18 +24,6 @@ from PyQt6.QtWidgets import (
 )
 
 
-def _find_frankiec() -> str:
-    which = shutil.which("frankiec")
-    if which:
-        return which
-    known = os.path.expanduser(
-        "~/Dropbox/Programming/Languages_and_Code/Programming_Projects/"
-        "Programming_Tools/LANGUAGES/Frankie/frankiec.py"
-    )
-    if os.path.exists(known):
-        return known
-    return "frankiec"
-
 
 class StitchManagerPanel(QWidget):
     """Panel for managing Frankie stitches (packages)."""
@@ -43,8 +31,8 @@ class StitchManagerPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._process: Optional[QProcess] = None
-        self._frankiec = _find_frankiec()
         self._output_buffer = ""
+        self._working_dir: Optional[str] = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -106,6 +94,13 @@ class StitchManagerPanel(QWidget):
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
 
+    def set_working_directory(self, path: Optional[str]) -> None:
+        """Project folder that stitch commands run in, so `stitch install`
+        lands in that project's ./stitches rather than wherever the IDE
+        happened to be launched from."""
+        if path != self._working_dir:
+            self._working_dir = path
+
     def refresh_list(self) -> None:
         """Run `frankiec stitch list` and populate the list widget."""
         self._run_command(["stitch", "list"], callback=self._parse_list_output)
@@ -136,15 +131,15 @@ class StitchManagerPanel(QWidget):
 
         self._output_buffer = ""
         self._callback = callback
+        if not frankie_cli.is_available():
+            self.status_label.setText(frankie_cli.NOT_FOUND_MESSAGE)
+            return
         self.status_label.setText("Running...")
 
         process = QProcess(self)
-        if self._frankiec.endswith(".py"):
-            process.setProgram("python3")
-            process.setArguments([self._frankiec] + args)
-        else:
-            process.setProgram(self._frankiec)
-            process.setArguments(args)
+        frankie_cli.configure_process(process, args)
+        if self._working_dir and os.path.isdir(self._working_dir):
+            process.setWorkingDirectory(self._working_dir)
 
         process.readyReadStandardOutput.connect(
             lambda: self._collect(process, stdout=True)
@@ -173,9 +168,7 @@ class StitchManagerPanel(QWidget):
     def _parse_list_output(self, output: str, exit_code: int) -> None:
         """Parse `frankiec stitch list` output into the list widget."""
         self.stitch_list.clear()
-        import re
-        # Strip ANSI codes
-        clean = re.sub(r"\033\[[0-9;]*m", "", output)
+        clean = frankie_cli.strip_ansi(output)
 
         current_section = ""
         for line in clean.strip().split("\n"):
@@ -203,8 +196,7 @@ class StitchManagerPanel(QWidget):
 
     def _show_output(self, output: str, exit_code: int) -> None:
         """Show raw command output in the status label."""
-        import re
-        clean = re.sub(r"\033\[[0-9;]*m", "", output).strip()
+        clean = frankie_cli.strip_ansi(output).strip()
         # Show last few lines
         lines = clean.split("\n")
         display = "\n".join(lines[-4:]) if len(lines) > 4 else clean

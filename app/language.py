@@ -72,6 +72,17 @@ class LanguageProvider(ABC):
     def run(self, source: str, terminal: "TerminalPane") -> None:
         """Execute `source` (the active editor's full text), writing output to `terminal`."""
 
+    def run_mode(self, mode: str, source: str, terminal: "TerminalPane",
+                 on_finished=None) -> bool:
+        """Execute `source` in a named mode (e.g. 'run', 'test'). Providers
+        without modes just run. Returns False if nothing was started;
+        on_finished(exit_code) is called when the run ends, if supported."""
+        self.run(source, terminal)
+        return True
+
+    def stop(self, terminal: Optional["TerminalPane"] = None) -> None:
+        """Stop the running program, if the provider has one."""
+
     def handle_input(self, text: str, terminal: "TerminalPane") -> None:
         """Handle a line typed into the console's input field (e.g. forward to a REPL)."""
         terminal.write(f"> {text}")

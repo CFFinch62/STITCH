@@ -6,10 +6,9 @@ a terminal-like interface with input history.
 
 from __future__ import annotations
 
-import os
-import shutil
 from typing import List, Optional
 
+from app import frankie_cli
 from PyQt6.QtCore import QProcess, Qt
 from PyQt6.QtGui import QColor, QFont, QKeyEvent
 from PyQt6.QtWidgets import (
@@ -20,18 +19,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-
-def _find_frankiec() -> str:
-    which = shutil.which("frankiec")
-    if which:
-        return which
-    known = os.path.expanduser(
-        "~/Dropbox/Programming/Languages_and_Code/Programming_Projects/"
-        "Programming_Tools/LANGUAGES/Frankie/frankiec.py"
-    )
-    if os.path.exists(known):
-        return known
-    return "frankiec"
 
 
 class ReplInputLine(QLineEdit):
@@ -74,7 +61,6 @@ class ReplWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._process: Optional[QProcess] = None
-        self._frankiec = _find_frankiec()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -101,15 +87,13 @@ class ReplWidget(QWidget):
         """Start the REPL process."""
         self.stop()
         self.output.clear()
+        if not frankie_cli.is_available():
+            self.output.appendPlainText(f"[{frankie_cli.NOT_FOUND_MESSAGE}]")
+            return
         self.output.appendPlainText("[Starting Frankie REPL...]")
 
         process = QProcess(self)
-        if self._frankiec.endswith(".py"):
-            process.setProgram("python3")
-            process.setArguments([self._frankiec, "repl", "--no-banner"])
-        else:
-            process.setProgram(self._frankiec)
-            process.setArguments(["repl", "--no-banner"])
+        frankie_cli.configure_process(process, ["repl", "--no-banner"])
 
         process.readyReadStandardOutput.connect(self._on_stdout)
         process.readyReadStandardError.connect(self._on_stderr)

@@ -7,10 +7,9 @@ doc-comment output from `frankiec docs`.
 
 from __future__ import annotations
 
-import os
-import shutil
 from typing import Optional
 
+from app import frankie_cli
 from PyQt6.QtCore import QProcess
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
@@ -23,18 +22,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-
-def _find_frankiec() -> str:
-    which = shutil.which("frankiec")
-    if which:
-        return which
-    known = os.path.expanduser(
-        "~/Dropbox/Programming/Languages_and_Code/Programming_Projects/"
-        "Programming_Tools/LANGUAGES/Frankie/frankiec.py"
-    )
-    if os.path.exists(known):
-        return known
-    return "frankiec"
 
 
 # Quick reference content (embedded so it works without network)
@@ -74,6 +61,11 @@ QUICK_REFERENCE = """\
     puts "#{host}:#{port}"
   end
 
+  def area(w: Float, h: Float = 1.0)     # optional type annotations
+    w * h                                # last expression is returned
+  end
+  # Types: Int Float String Bool Vector Hash Lambda Range Nil Any
+
 ─── Iterators ───────────────────────────────────────────────────
   5.times do |i|           [1,2,3].each do |x|
     puts i                   puts x
@@ -86,6 +78,15 @@ QUICK_REFERENCE = """\
   evens = [1,2,3,4].select do |x|
     x % 2 == 0
   end
+
+─── Labeled Loops (v1.22) ───────────────────────────────────────
+  loop :outer do                 for :rows row in grid
+    for x in 1..10                 for cell in row
+      break :outer if x == 5         next :rows if cell == 0
+    end                            end
+  end                            end
+  # The :name label goes right after loop / while / until / for;
+  # break :name and next :name target that loop from any depth.
 
 ─── Pipe Operator ───────────────────────────────────────────────
   data |> sum |> puts        # chain functions left-to-right
@@ -101,10 +102,29 @@ QUICK_REFERENCE = """\
     puts "cleanup"
   end
 
+─── Math (v1.22) ────────────────────────────────────────────────
+  sin(x) cos(x) tan(x) asin(x) acos(x) atan(x) atan2(y, x)
+  exp(x) log(x) log(x, base) log10(x) log2(x)
+  factorial(5)  gcd(12, 18)  lcm(4, 6)      PI   E
+
+─── Matrices (v1.22) ────────────────────────────────────────────
+  m = [[1, 2], [3, 4]]           # a matrix is a vector of vectors
+  m + m   m - m   m / 2   m ** 2 # element-wise:  + - / % **
+  # (m * 2 repeats the rows, as for any vector — use matrix_scale)
+  matrix_new(rows, cols, fill)   matrix_identity(3)
+  matrix_shape(m)                matrix_transpose(m)
+  matrix_scale(m, 3)             matrix_multiply(a, b)
+
+─── Complex Numbers (v1.22) ─────────────────────────────────────
+  c = complex_new(3, 4)          # prints as (3+4i)
+  complex_real(c)  complex_imag(c)  complex_conj(c)  complex_abs(c)
+  c1 + c2    c1 * c2             # + - * / ** all work
+
 ─── File I/O ────────────────────────────────────────────────────
   file_write("out.txt", "hello")
   text = file_read("in.txt")
   lines = file_lines("data.txt")
+  b64 = file_read_base64("logo.png")     # binary-safe (v1.21)
 
 ─── Testing ─────────────────────────────────────────────────────
   assert_eq(1 + 1, 2, "addition works")
@@ -125,9 +145,18 @@ QUICK_REFERENCE = """\
   stitch "frankiecolor"
   stitch "frankietable"
 
+─── Games (v1.20+) ──────────────────────────────────────────────
+  stitch "frankiegame"       # terminal engine — needs a real terminal:
+                             #   Frankie → Run in External Terminal
+  stitch "frankiecanvas"     # same API in the browser (HTML5 canvas)
+  # canvas extras: load_image / draw_image, synth_play, game_beep
+  # terminal primitives: term_raw_on/off, term_key, term_size,
+  #   term_clear, term_render, term_hide_cursor/show_cursor, clock_ms, beep
+
 ─── CLI Commands ────────────────────────────────────────────────
   frankiec run <file>          Run a program
-  frankiec test [file]         Run tests
+  frankiec run --debug <file>  Stepping debugger (s / n / stack)
+  frankiec test [file]         Run tests  (--coverage, --filter, --tag)
   frankiec check <file>        Lint / static analysis
   frankiec fmt --write <file>  Auto-format
   frankiec build <file>        Compile to Python
@@ -135,6 +164,8 @@ QUICK_REFERENCE = """\
   frankiec repl                Interactive REPL
   frankiec docs <file>         Generate documentation
   frankiec stitch install <n>  Install a stitch package
+  frankiec new [--game] <name> Scaffold a project (or a playable game)
+  frankiec examples [name]     List bundled examples / copy one here
   frankiec lsp                 Start language server
 """
 
@@ -145,7 +176,6 @@ class DocViewerPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._process: Optional[QProcess] = None
-        self._frankiec = _find_frankiec()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -197,16 +227,15 @@ class DocViewerPanel(QWidget):
             )
             return
 
+        if not frankie_cli.is_available():
+            self.content.setPlainText(f"[{frankie_cli.NOT_FOUND_MESSAGE}]")
+            return
+
         self._output_buffer = ""
         self.content.setPlainText("[Generating documentation...]")
 
         process = QProcess(self)
-        if self._frankiec.endswith(".py"):
-            process.setProgram("python3")
-            process.setArguments([self._frankiec, "docs", file_path])
-        else:
-            process.setProgram(self._frankiec)
-            process.setArguments(["docs", file_path])
+        frankie_cli.configure_process(process, ["docs", file_path])
 
         process.readyReadStandardOutput.connect(
             lambda: self._collect(process)

@@ -45,6 +45,14 @@ class FileBrowserSettings:
 
 
 @dataclass
+class FrankieSettings:
+    """Frankie toolchain settings"""
+    # Path to the frankiec launcher, frankiec.py, or the Frankie install
+    # folder. Empty string means "auto-detect" (FRANKIEC env var, then PATH).
+    frankiec_path: str = ""
+
+
+@dataclass
 class Settings:
     """All IDE settings.
 
@@ -55,6 +63,7 @@ class Settings:
     editor: EditorSettings = field(default_factory=EditorSettings)
     terminal: TerminalSettings = field(default_factory=TerminalSettings)
     file_browser: FileBrowserSettings = field(default_factory=FileBrowserSettings)
+    frankie: FrankieSettings = field(default_factory=FrankieSettings)
 
 
 class SettingsManager:
@@ -91,6 +100,11 @@ class SettingsManager:
             settings.file_browser = FileBrowserSettings(
                 bookmarks=data["file_browser"].get("bookmarks", [])
             )
+        if isinstance(data.get("frankie"), dict):
+            settings.frankie = FrankieSettings(**{
+                k: v for k, v in data["frankie"].items()
+                if k in FrankieSettings.__dataclass_fields__
+            })
         return settings
 
     def save(self) -> None:
@@ -99,6 +113,7 @@ class SettingsManager:
             "editor": asdict(self.settings.editor),
             "terminal": asdict(self.settings.terminal),
             "file_browser": asdict(self.settings.file_browser),
+            "frankie": asdict(self.settings.frankie),
         }
         try:
             with open(self.config_file, "w", encoding="utf-8") as f:

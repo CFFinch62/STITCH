@@ -6,11 +6,10 @@ in a clickable list that jumps to the offending line in the editor.
 
 from __future__ import annotations
 
-import os
 import re
-import shutil
 from typing import List, Optional, Tuple
 
+from app import frankie_cli
 from PyQt6.QtCore import QProcess, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
@@ -24,18 +23,6 @@ from PyQt6.QtWidgets import (
 )
 
 
-def _find_frankiec() -> str:
-    which = shutil.which("frankiec")
-    if which:
-        return which
-    known = os.path.expanduser(
-        "~/Dropbox/Programming/Languages_and_Code/Programming_Projects/"
-        "Programming_Tools/LANGUAGES/Frankie/frankiec.py"
-    )
-    if os.path.exists(known):
-        return known
-    return "frankiec"
-
 
 # Patterns to parse frankiec check output
 #   ✗ file.fk:12 — Undefined function: 'greeet'
@@ -46,6 +33,13 @@ _ISSUE_RE = re.compile(
 _OK_RE = re.compile(
     r"\[Frankie\]\s+✓\s+(.*)"
 )
+# Lex/parse failures are printed as a boxed "Frankie Compile Error" block:
+#   ║  [Parse Error] Line 2, Col 1: Expected RPAREN (got NEWLINE = None)
+#   ║  File: file.fk
+_COMPILE_ERROR_RE = re.compile(
+    r"\[([A-Za-z ]*Error)\]\s+Line\s+(\d+)(?:,\s*Col\s+(\d+))?:\s*(.*)"
+)
+_COMPILE_FILE_RE = re.compile(r"║\s+File:\s+(.*)")
 
 
 class DiagnosticsPanel(QWidget):
@@ -57,7 +51,6 @@ class DiagnosticsPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._process: Optional[QProcess] = None
-        self._frankiec = _find_frankiec()
         self._current_file: Optional[str] = None
         self._output_buffer = ""
 
@@ -102,15 +95,18 @@ class DiagnosticsPanel(QWidget):
         self._current_file = file_path
         self._output_buffer = ""
         self.issue_list.clear()
+
+        if not frankie_cli.is_available():
+            self.status_label.setText("frankiec not found")
+            self.issue_list.addItem(
+                QListWidgetItem(f"🔴 {frankie_cli.NOT_FOUND_MESSAGE}")
+            )
+            return
+
         self.status_label.setText("Checking...")
 
         process = QProcess(self)
-        if self._frankiec.endswith(".py"):
-            process.setProgram("python3")
-            process.setArguments([self._frankiec, "check", file_path])
-        else:
-            process.setProgram(self._frankiec)
-            process.setArguments(["check", file_path])
+        frankie_cli.configure_process(process, ["check", file_path])
 
         process.readyReadStandardOutput.connect(
             lambda: self._collect_output(process)
@@ -119,6 +115,7 @@ class DiagnosticsPanel(QWidget):
             lambda: self._collect_output_err(process)
         )
         process.finished.connect(self._on_check_finished)
+        process.errorOccurred.connect(self._on_process_error)
 
         self._process = process
         process.start()
@@ -133,12 +130,22 @@ class DiagnosticsPanel(QWidget):
         if data:
             self._output_buffer += data.decode("utf-8", errors="replace")
 
-    def _on_check_finished(self, exit_code: int) -> None:
+    def _on_process_error(self, error) -> None:
+        if error == QProcess.ProcessError.FailedToStart:
+            self._process = None
+            self.issue_list.clear()
+            self.status_label.setText("frankiec failed to start")
+            self.issue_list.addItem(
+                QListWidgetItem(f"🔴 {frankie_cli.NOT_FOUND_MESSAGE}")
+            )
+
+    def _on_check_finished(self, exit_code: int, _status=None) -> None:
         self._process = None
         self.issue_list.clear()
 
         lines = self._output_buffer.strip().split("\n")
         issue_count = 0
+        pending_compile_item: Optional[QListWidgetItem] = None
 
         for line in lines:
             line = line.strip()
@@ -146,7 +153,34 @@ class DiagnosticsPanel(QWidget):
                 continue
 
             # Strip ANSI codes
-            clean = re.sub(r"\033\[[0-9;]*m", "", line)
+            clean = frankie_cli.strip_ansi(line)
+
+            # Compile (lex/parse) error box — the message line comes first,
+            # the "File:" line a couple of lines later.
+            ce = _COMPILE_ERROR_RE.search(clean)
+            if ce:
+                kind, line_no, col, message = ce.groups()
+                where = f"Line {line_no}" + (f", Col {col}" if col else "")
+                item = QListWidgetItem(f"🔴 {where}: {kind} — {message}")
+                item.setData(
+                    Qt.ItemDataRole.UserRole,
+                    (self._current_file or "", int(line_no)),
+                )
+                self.issue_list.addItem(item)
+                pending_compile_item = item
+                issue_count += 1
+                continue
+
+            cf = _COMPILE_FILE_RE.search(clean)
+            if cf and pending_compile_item is not None:
+                _old_file, line_no = pending_compile_item.data(
+                    Qt.ItemDataRole.UserRole
+                )
+                pending_compile_item.setData(
+                    Qt.ItemDataRole.UserRole, (cf.group(1).strip(), line_no)
+                )
+                pending_compile_item = None
+                continue
 
             m = _ISSUE_RE.search(clean)
             if m:
@@ -169,7 +203,13 @@ class DiagnosticsPanel(QWidget):
         elif issue_count > 0:
             self.status_label.setText(f"Found {issue_count} issue(s)")
         else:
+            # Non-zero exit with nothing we could parse — show the raw
+            # output rather than leaving the list empty.
             self.status_label.setText(f"Check exited with code {exit_code}")
+            for line in lines:
+                clean = frankie_cli.strip_ansi(line).rstrip()
+                if clean.strip():
+                    self.issue_list.addItem(QListWidgetItem(clean))
 
     def _on_item_clicked(self, item: QListWidgetItem) -> None:
         data = item.data(Qt.ItemDataRole.UserRole)

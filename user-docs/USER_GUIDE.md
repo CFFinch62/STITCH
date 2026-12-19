@@ -38,9 +38,14 @@ runs just activate the existing venv and launch `main.py`.
 
 When Stitch opens, it starts with one blank `untitled.fk` tab. The
 `examples/` folder ships with a few small Frankie programs
-(`hello.fk`, `fizzbuzz.fk`, `fibonacci.fk`, `calculator.fk`, `test_v119.fk`)
+(`hello.fk`, `fizzbuzz.fk`, `fibonacci.fk`, `calculator.fk`,
+`whats_new_v122.fk`, and showcase projects under `examples/projects/`)
 you can open right away with **File → Open…** to try the IDE out without
 writing anything yourself.
+
+If Stitch can't find the Frankie compiler on first launch it offers to
+locate your Frankie folder — see
+[Configuring the Frankie Path](#configuring-the-frankie-path).
 
 ## Interface Tour
 
@@ -55,8 +60,9 @@ The main window is split into four regions:
 - **Menu bar & toolbar** — File, Edit, Frankie, View, Theme, and Help menus;
   a toolbar with New/Open/Save, Run/Test/Check buttons, and the execution
   mode selector.
-- **Status bar** — current cursor position (`Ln X, Col Y`) and the Frankie
-  version label.
+- **Status bar** — current cursor position (`Ln X, Col Y`) and the version
+  of the Frankie install Stitch is using (queried from `frankiec version`;
+  hover it to see which `frankiec` that is).
 
 ### File Browser (left, top)
 
@@ -90,13 +96,14 @@ including support for programs that call `input()` (type into the console's
 input line and press Enter to send it to the running process's stdin). A
 **Clear** button in the Console tab's own header wipes its output.
 
-There are six execution modes, selectable from the **Frankie** menu, the
+There are seven execution modes, selectable from the **Frankie** menu, the
 toolbar's mode dropdown, or their keyboard shortcuts:
 
 | Mode | What it runs | Shortcut |
 |---|---|---|
 | **Run** | `frankiec run <file>` | Ctrl+R |
 | **Test** | `frankiec test <file>` | Ctrl+T |
+| **Test with Coverage** | `frankiec test --coverage <file>` | — |
 | **Check** | `frankiec check <file>` (results go to the **Diagnostics** tab, not the Console) | Ctrl+Shift+C |
 | **Format** | `frankiec fmt --write <file>` | Ctrl+Shift+F |
 | **Build** | `frankiec build <file>` (compiles to a `.py` file next to it) | Ctrl+Shift+B |
@@ -107,22 +114,59 @@ Frankie-menu actions (and their shortcuts) temporarily override whatever
 mode is selected, run once, then restore the dropdown's mode — so using
 Ctrl+R never permanently changes what "Run" button does next.
 
+**Unsaved edits are saved automatically** before any of these run, so
+`frankiec` always sees what's on screen. **Frankie → Stop** (Ctrl+.) or the
+toolbar's **■ Stop** kills a running program.
+
 **If the current tab has never been saved**, Stitch writes its contents to
 a temporary `.fk` file before running it (and cleans the temp file up once
-the process exits), so you can try things out without saving first. Check
-mode is the one exception — it requires a saved file, since diagnostics are
-tied to a real path.
+the process exits), so you can try things out without saving first. Check,
+Format, Build and Bundle are the exceptions — they need a saved file, since
+their results are tied to a real path.
+
+**Format** rewrites the file on disk and reloads it into the editor. Use
+Frankie v1.22.3 or newer: earlier versions of `frankiec fmt` delete every
+comment and can drop parentheses that change what the code computes. Stitch
+warns before formatting with an older Frankie.
+
+### Programs that need a real terminal
+
+The Console tab is not a terminal, so anything that reads raw keys —
+`frankiegame` games such as Snake, or your own `term_key()` loops — has
+nothing to read from and the engine quietly does nothing. Use
+**Frankie → Run in External Terminal** (Ctrl+Shift+R) to run the current
+file in a real terminal window instead. `frankiecanvas` games run in the
+browser and work fine from the normal Run.
+
+**Frankie → Debug in External Terminal** runs `frankiec run --debug`, which
+breaks at the first line and lets you step with `s` / `n` / `stack`.
+
+Stitch looks for `x-terminal-emulator`, GNOME Terminal, Konsole, Xfce
+Terminal, kitty, Alacritty, then xterm (or whatever `$TERMINAL` names); on
+macOS it uses Terminal.app and on Windows a `cmd` window.
+
+### New projects and bundled examples
+
+- **Frankie → New Project…** / **New Game Project…** run
+  `frankiec new [--game] <name>` in a folder you pick, then open the new
+  project's `main.fk` and point the file browser at it.
+- **Frankie → Copy Bundled Example…** lists what `frankiec examples` ships
+  with (Frankie v1.20.1+), copies your pick into a folder you choose, and
+  opens it.
 
 ## Editor Features
 
 ### Syntax Highlighting
 
 Full highlighting for Frankie's keywords (`def`, `if`, `unless`, `case`,
-`do`/`end`, etc.), the ~80 built-in stdlib functions (`sum`, `file_read`,
-`http_get`, `assert_eq`, and so on), string interpolation (`#{...}`),
-heredocs, symbols, numbers (including `1_250_000` and `2.5e-3`), comments,
-and every Frankie operator including the pipe (`|>`) and range (`..`/`...`)
-operators.
+`do`/`end`, etc.), the ~170 built-in stdlib functions (`sum`, `file_read`,
+`http_get`, `assert_eq`, and so on — through v1.22's `sin`/`cos`/`gcd`,
+`matrix_*`, `complex_*` and the `term_*` primitives), the `PI` and `E`
+constants, type-annotation names (`Int`, `Float`, `String`, …), string
+interpolation (`#{...}`), heredocs, symbols and loop labels
+(`loop :outer do` … `break :outer`), numbers (including `1_250_000` and
+`2.5e-3`), comments, and every Frankie operator including the pipe (`|>`)
+and range (`..`/`...`) operators.
 
 ### Auto-Indent / Auto-Dedent
 
@@ -181,8 +225,9 @@ time you save a `.fk` file, or on demand via **Frankie → Check (Lint)**
 (Ctrl+Shift+C) or the panel's own **Check Now** button.
 
 Results appear as a list: 🔴 for errors, 🟡 for warnings, ✅ when the file
-is clean. **Double-click any issue to jump straight to that line** in the
-editor.
+is clean. Lex and parse errors (a missing `)` or `end`, an unterminated
+string) are listed too, with their line and column. **Double-click any
+issue to jump straight to that line** in the editor.
 
 ## The REPL
 
@@ -195,6 +240,9 @@ process is stopped automatically when you close the IDE.
 ## Stitch Manager
 
 The panel in the bottom-left manages Frankie's package system ("stitches"):
+
+Commands run in the folder of the file you're editing, so project-local
+stitches are the ones belonging to that file's project.
 
 - **Refresh** — lists stitches installed in `./stitches` (project-local) and
   `~/.frankie/stitches` (global), plus what's available in the registry
@@ -212,9 +260,10 @@ The panel in the bottom-left manages Frankie's package system ("stitches"):
 The **Docs** tab has two modes, switchable from its dropdown:
 
 - **Quick Reference** — an embedded, offline cheat-sheet covering Frankie's
-  syntax: variables/types, control flow, functions, iterators, the pipe
-  operator, error handling, file I/O, testing, the web server DSL, stitches,
-  and the full CLI command list
+  syntax: variables/types, control flow, functions and type annotations,
+  iterators, labeled loops, the pipe operator, error handling, math,
+  matrices, complex numbers, file I/O, testing, the web server DSL,
+  stitches, the game engines, and the full CLI command list
 - **Current File Docs** — runs `frankiec docs` on the active file and shows
   its `##`-comment documentation output (requires a saved file)
 
@@ -245,11 +294,14 @@ docs) and is remembered across restarts.
 | Find / Replace | Ctrl+F |
 | Toggle Comment | Ctrl+/ |
 | Run | Ctrl+R |
+| Run in External Terminal | Ctrl+Shift+R |
+| Stop | Ctrl+. |
 | Test | Ctrl+T |
 | Check (Lint) | Ctrl+Shift+C |
 | Format | Ctrl+Shift+F |
 | Build to Python | Ctrl+Shift+B |
-| Bundle, Open REPL | menu only (no shortcut) |
+| Preferences | Ctrl+, |
+| Bundle, Test with Coverage, Debug, New Project, Open REPL | menu only (no shortcut) |
 | Quit | Ctrl+Q |
 
 ## Configuring the Frankie Path
@@ -257,21 +309,19 @@ docs) and is remembered across restarts.
 Stitch needs to find `frankiec` (the Frankie compiler/CLI) to do anything.
 It looks in this order:
 
-1. `frankiec` on your system `PATH` (e.g. if you ran Frankie's own
-   `install.py`)
-2. A hardcoded fallback path to the Frankie repo used during this project's
-   development
-3. If neither exists, it falls back to the bare string `"frankiec"`, which
-   will fail to launch with a "No such file or directory" error in the
-   console
+1. The path set in **Edit → Preferences → Frankie**. This can be the
+   `frankiec` launcher, `frankiec.py`, or simply the Frankie folder (a git
+   checkout or install directory) — Stitch finds the launcher inside it.
+2. The `FRANKIEC` environment variable (same forms accepted).
+3. `frankiec` on your system `PATH` (e.g. a Homebrew install, or after
+   adding Frankie's `bin/` to your `PATH`).
 
-If you've moved the Frankie repo or are running Stitch on a different
-machine, option 3 is what you'll hit. There's currently no in-app settings
-dialog for this — the fix is to either put a `frankiec` wrapper script on
-your `PATH`, or edit the `_find_frankiec()` function (duplicated across
-`app/frankie_language.py`, `app/diagnostics_panel.py`,
-`app/stitch_manager.py`, `app/repl_widget.py`, and `app/doc_viewer.py`) to
-point at your Frankie installation.
+If none of those work, Stitch asks on launch whether you'd like to locate
+your Frankie folder and remembers the answer. Until it's set, the status bar
+shows **Frankie: not found** and each panel says so instead of failing
+silently. The Preferences tab shows which `frankiec` the current value
+resolves to, and the change takes effect as soon as you click Apply — no
+restart needed.
 
 ## Building a Standalone Binary
 
@@ -305,11 +355,12 @@ filtered out automatically. If you're seeing this, it likely means
 
 - No bracket/keyword matching yet (e.g. clicking `do` doesn't highlight its
   matching `end`).
-- No coverage gutter — `frankiec test --coverage` output isn't yet
-  visualized in the editor gutter.
+- No coverage gutter — **Test with Coverage** prints the report to the
+  Console, but it isn't yet visualized in the editor gutter.
+- Triple-quoted strings and heredoc bodies that span several lines are
+  only highlighted on their first line.
+- The `--debug` stepper runs in an external terminal, not inside the IDE.
 - The file browser doesn't currently filter or prioritize `.fk` files.
-- No in-app settings dialog for configuring the Frankie install path (see
-  above).
 - No automated test suite for the IDE's own panel-parsing logic.
 
 See `task.md` in this project for the up-to-date development checklist.

@@ -14,20 +14,26 @@ the editor to run, test, lint, or format your code.
 Stitch is built on top of **BASE**, a lightweight, extensible IDE skeleton
 shared across this repo's family of language-specific IDEs.
 
-For a full walkthrough of every feature, see **[USER_GUIDE.md](USER_GUIDE.md)**.
+For a full walkthrough of every feature, see **[USER_GUIDE.md](user-docs/USER_GUIDE.md)**.
 
 ## Features
 
 - **Full Frankie syntax highlighting** — keywords, builtins, strings with
-  `#{}` interpolation, heredocs, symbols, the pipe operator (`|>`), and more
-- **One-click execution modes** — Run, Test, Check (lint), Format, Build (to
-  Python), and Bundle (self-contained `.py`), all via a toolbar mode
-  selector or the **Frankie** menu
+  `#{}` interpolation, heredocs, symbols and loop labels, type annotations,
+  the pipe operator (`|>`), and more. Tracks **Frankie v1.22** (matrix,
+  complex and math intrinsics, terminal primitives, labeled loops)
+- **One-click execution modes** — Run, Test, Test with Coverage, Check
+  (lint), Format, Build (to Python), and Bundle (self-contained `.py`), all
+  via a toolbar mode selector or the **Frankie** menu
+- **Run in External Terminal** — for programs that need a real terminal
+  (`frankiegame` games, `term_key()`), plus the `--debug` stepping debugger
+- **New Project / New Game Project / Copy Bundled Example** — front-ends
+  for `frankiec new [--game]` and `frankiec examples`
 - **Smart auto-indent/dedent** — typing `if`, `def`, `while`, a trailing
   `do |x|`, etc. indents the next line automatically; `end`, `else`,
   `elsif`, `when`, `rescue`, and `ensure` dedent themselves back into place
-- **Diagnostics panel** — runs `frankiec check` on save, lists errors and
-  warnings with click-to-jump line navigation
+- **Diagnostics panel** — runs `frankiec check` on save, lists errors,
+  warnings, and lex/parse errors with click-to-jump line navigation
 - **Interactive REPL tab** — a persistent `frankiec repl` session with
   input history (Up/Down arrows)
 - **Stitch Manager panel** — browse, install, verify, and update Frankie
@@ -45,10 +51,12 @@ For a full walkthrough of every feature, see **[USER_GUIDE.md](USER_GUIDE.md)**.
 
 - Python 3.10+
 - PyQt6 (installed automatically by `setup.sh`)
-- A working Frankie installation — Stitch looks for `frankiec` on your
-  `PATH` first, then falls back to a known local path (see
-  **[USER_GUIDE.md § Configuring the Frankie path](USER_GUIDE.md#configuring-the-frankie-path)**
-  if neither applies to your machine)
+- A working Frankie installation (v1.22.3 or newer recommended — older
+  versions have a `fmt` bug that deletes comments). Stitch uses the path set
+  in **Edit → Preferences → Frankie**, then the `FRANKIEC` environment
+  variable, then `frankiec` on your `PATH`, and offers to locate it on first
+  launch if none of those work (see
+  **[USER_GUIDE.md § Configuring the Frankie path](user-docs/USER_GUIDE.md#configuring-the-frankie-path)**)
 
 ## Quick start
 
@@ -84,6 +92,7 @@ don't specify falls back to the Dark theme's value.
 ```
 app/
   frankie_language.py   Language provider — highlighting, run/test/check/fmt/build/bundle
+  frankie_cli.py         Finds and launches frankiec (the one place that knows how)
   editor.py              Code editor: line numbers, auto-indent/dedent, find/replace hooks
   main_window.py         Menus, toolbar, panel layout, keyboard shortcuts
   diagnostics_panel.py   frankiec check results, click-to-jump

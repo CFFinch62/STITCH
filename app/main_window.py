@@ -1,10 +1,13 @@
+import os
+import re
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QSettings, Qt
-from PyQt6.QtGui import QActionGroup, QKeySequence
+from PyQt6.QtCore import QSettings, Qt, QTimer
+from PyQt6.QtGui import QActionGroup, QKeySequence, QTextCursor
 from PyQt6.QtWidgets import (
     QFileDialog,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -16,6 +19,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app import frankie_cli
 from app.editor import CodeEditor
 from app.file_browser import FileBrowserWidget
 from app.find_replace import FindReplaceDialog
@@ -41,6 +45,9 @@ class MainWindow(QMainWindow):
         self.language_provider: LanguageProvider = FrankieLanguageProvider()
         self._settings = QSettings("StitchIDE", "Stitch IDE")
         self.settings_manager = SettingsManager()
+        frankie_cli.set_configured_path(
+            self.settings_manager.settings.frankie.frankiec_path
+        )
         self._setup_ui()
         self._setup_menus()
         self._setup_toolbar()
@@ -50,6 +57,10 @@ class MainWindow(QMainWindow):
         self._create_new_tab()
         self.resize(1400, 900)
         self._restore_window_state()
+        self._refresh_frankie_version()
+        if not frankie_cli.is_available():
+            # After the window is shown, offer to locate frankiec.
+            QTimer.singleShot(0, self._prompt_for_frankiec)
 
     def _setup_ui(self) -> None:
         central = QWidget(self)
@@ -198,9 +209,29 @@ class MainWindow(QMainWindow):
         run_action.setShortcut(QKeySequence("Ctrl+R"))
         run_action.triggered.connect(self._run_code)
 
+        run_ext_action = frankie_menu.addAction("Run in E&xternal Terminal")
+        run_ext_action.setShortcut(QKeySequence("Ctrl+Shift+R"))
+        run_ext_action.setToolTip(
+            "For programs that need a real terminal: frankiegame, term_key()"
+        )
+        run_ext_action.triggered.connect(self._run_external)
+
+        debug_action = frankie_menu.addAction("&Debug in External Terminal")
+        debug_action.setToolTip("frankiec run --debug — step with s / n / stack")
+        debug_action.triggered.connect(self._run_debug_external)
+
+        stop_action = frankie_menu.addAction("&Stop")
+        stop_action.setShortcut(QKeySequence("Ctrl+."))
+        stop_action.triggered.connect(self._stop_running)
+
+        frankie_menu.addSeparator()
+
         test_action = frankie_menu.addAction("&Test")
         test_action.setShortcut(QKeySequence("Ctrl+T"))
         test_action.triggered.connect(self._run_test)
+
+        coverage_action = frankie_menu.addAction("Test with Co&verage")
+        coverage_action.triggered.connect(self._run_coverage)
 
         check_action = frankie_menu.addAction("&Check (Lint)")
         check_action.setShortcut(QKeySequence("Ctrl+Shift+C"))
@@ -221,7 +252,18 @@ class MainWindow(QMainWindow):
 
         frankie_menu.addSeparator()
 
-        repl_action = frankie_menu.addAction("Open &REPL")
+        new_project_action = frankie_menu.addAction("&New Project...")
+        new_project_action.triggered.connect(lambda: self._new_project(False))
+
+        new_game_action = frankie_menu.addAction("New &Game Project...")
+        new_game_action.triggered.connect(lambda: self._new_project(True))
+
+        examples_action = frankie_menu.addAction("Copy Bundled &Example...")
+        examples_action.triggered.connect(self._browse_examples)
+
+        frankie_menu.addSeparator()
+
+        repl_action = frankie_menu.addAction("Open RE&PL")
         repl_action.triggered.connect(self._show_repl)
 
         # ── View menu ────────────────────────────────────────────────
@@ -291,6 +333,7 @@ class MainWindow(QMainWindow):
         toolbar.addAction("Save", self._save_current_file)
         toolbar.addSeparator()
         toolbar.addAction("▶ Run", self._run_code)
+        toolbar.addAction("■ Stop", self._stop_running)
         toolbar.addAction("🧪 Test", self._run_test)
         toolbar.addAction("🔍 Check", self._run_check)
 
@@ -305,7 +348,7 @@ class MainWindow(QMainWindow):
         self.status.showMessage("Ready")
         self.cursor_position_label = QLabel("")
         self.status.addPermanentWidget(self.cursor_position_label)
-        self.version_label = QLabel("Frankie v1.19.0")
+        self.version_label = QLabel("Frankie: detecting...")
         self.status.addPermanentWidget(self.version_label)
 
     def _setup_connections(self) -> None:
@@ -424,43 +467,83 @@ class MainWindow(QMainWindow):
         editor = self._current_editor()
         if editor and editor.file_path:
             self.diagnostics.set_current_file(str(editor.file_path))
+            self.stitch_manager.set_working_directory(str(editor.file_path.parent))
 
     # ── Frankie execution actions ─────────────────────────────────────────
 
-    def _run_code(self) -> None:
+    def _save_if_dirty(self, editor: CodeEditor) -> bool:
+        """Write unsaved edits to disk so frankiec sees what's on screen.
+
+        Untitled buffers are left alone (they run from a temp copy).
+        Returns False if the save failed.
+        """
+        if editor.file_path is None or not editor.is_dirty():
+            return True
+        try:
+            editor.save_to_file(editor.file_path)
+        except OSError as exc:
+            QMessageBox.critical(
+                self, "Save File", f"Could not save {editor.file_path}:\n{exc}"
+            )
+            return False
+        self._update_title()
+        return True
+
+    def _run_with_mode(self, mode: str, on_finished=None) -> bool:
         editor = self._current_editor()
-        if editor is None:
-            return
+        if editor is None or not self._save_if_dirty(editor):
+            return False
         self.bottom_tabs.setCurrentWidget(self.terminal)
-        self.terminal.write(f"\n> Run ({self.language_provider.name})")
-        # Temporarily force run mode
-        provider = self.language_provider
-        old_mode = getattr(provider, '_mode', 'run')
-        if hasattr(provider, '_mode'):
-            provider._mode = 'run'
-        provider.run(editor.toPlainText(), self.terminal)
-        if hasattr(provider, '_mode'):
-            provider._mode = old_mode
-        self.status.showMessage("Running...")
+        return self.language_provider.run_mode(
+            mode, editor.toPlainText(), self.terminal, on_finished
+        )
+
+    def _run_code(self) -> None:
+        if self._run_with_mode("run"):
+            self.status.showMessage("Running...")
 
     def _run_test(self) -> None:
+        self._run_with_mode("test")
+
+    def _run_coverage(self) -> None:
+        self._run_with_mode("coverage")
+
+    def _stop_running(self) -> None:
+        self.language_provider.stop(self.terminal)
+        self.status.showMessage("Stopped")
+
+    def _run_external(self) -> None:
+        self._launch_external(["run"])
+
+    def _run_debug_external(self) -> None:
+        self._launch_external(["run", "--debug"])
+
+    def _launch_external(self, args) -> None:
+        """Run the current file in a real terminal window (tty needed for
+        frankiegame, term_key() and the --debug stepper)."""
         editor = self._current_editor()
         if editor is None:
             return
-        self.bottom_tabs.setCurrentWidget(self.terminal)
-        provider = self.language_provider
-        old_mode = getattr(provider, '_mode', 'run')
-        if hasattr(provider, '_mode'):
-            provider._mode = 'test'
-        provider.run(editor.toPlainText(), self.terminal)
-        if hasattr(provider, '_mode'):
-            provider._mode = old_mode
+        if editor.file_path is None:
+            self.status.showMessage("Save file first to run in a terminal")
+            return
+        if not self._save_if_dirty(editor):
+            return
+        error = frankie_cli.run_in_external_terminal(
+            args + [str(editor.file_path)], str(editor.file_path.parent)
+        )
+        if error:
+            QMessageBox.warning(self, "External Terminal", error)
+        else:
+            self.status.showMessage("Launched in external terminal")
 
     def _run_check(self) -> None:
         editor = self._current_editor()
         if editor is None:
             return
         if editor.file_path:
+            if not self._save_if_dirty(editor):
+                return
             self.bottom_tabs.setCurrentWidget(self.diagnostics)
             self.diagnostics.check_file(str(editor.file_path))
         else:
@@ -470,40 +553,227 @@ class MainWindow(QMainWindow):
         editor = self._current_editor()
         if editor is None:
             return
-        self.bottom_tabs.setCurrentWidget(self.terminal)
-        provider = self.language_provider
-        old_mode = getattr(provider, '_mode', 'run')
-        if hasattr(provider, '_mode'):
-            provider._mode = 'fmt'
-        provider.run(editor.toPlainText(), self.terminal)
-        if hasattr(provider, '_mode'):
-            provider._mode = old_mode
+        if editor.file_path is None:
+            self.status.showMessage("Save file first to format")
+            return
+
+        version = frankie_cli.detected_version()
+        if version is not None and version < frankie_cli.MIN_SAFE_FMT_VERSION:
+            minimum = frankie_cli.version_string(frankie_cli.MIN_SAFE_FMT_VERSION)
+            reply = QMessageBox.warning(
+                self, "Format",
+                f"Your Frankie is {frankie_cli.version_string(version)}. "
+                f"Before {minimum}, 'frankiec fmt' deletes every comment in "
+                "the file and can drop parentheses that change what the code "
+                "computes.\n\nFormat anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+
+        self._run_with_mode(
+            "fmt", lambda code, ed=editor: self._reload_after_format(ed, code)
+        )
+
+    def _reload_after_format(self, editor: CodeEditor, exit_code: int) -> None:
+        """Pull the formatter's on-disk result back into the editor."""
+        if exit_code != 0 or editor.file_path is None:
+            return
+        if self.tabs.indexOf(editor) < 0 or editor.is_dirty():
+            # Tab closed, or edited while formatting — don't clobber it.
+            return
+        try:
+            new_text = editor.file_path.read_text(encoding="utf-8")
+        except OSError:
+            return
+        if new_text == editor.toPlainText():
+            return
+        line = editor.textCursor().blockNumber()
+        scroll = editor.verticalScrollBar().value()
+        editor.load_from_file(editor.file_path)
+        block = editor.document().findBlockByNumber(
+            min(line, editor.document().blockCount() - 1)
+        )
+        if block.isValid():
+            editor.setTextCursor(QTextCursor(block))
+        editor.verticalScrollBar().setValue(scroll)
+        self._update_title()
+        self.status.showMessage("Formatted")
 
     def _run_build(self) -> None:
-        editor = self._current_editor()
-        if editor is None:
-            return
-        self.bottom_tabs.setCurrentWidget(self.terminal)
-        provider = self.language_provider
-        old_mode = getattr(provider, '_mode', 'run')
-        if hasattr(provider, '_mode'):
-            provider._mode = 'build'
-        provider.run(editor.toPlainText(), self.terminal)
-        if hasattr(provider, '_mode'):
-            provider._mode = old_mode
+        self._run_with_mode("build")
 
     def _run_bundle(self) -> None:
-        editor = self._current_editor()
-        if editor is None:
+        self._run_with_mode("bundle")
+
+    # ── Projects and examples ─────────────────────────────────────────────
+
+    def _require_frankiec(self) -> bool:
+        if frankie_cli.is_available():
+            return True
+        self._prompt_for_frankiec()
+        return frankie_cli.is_available()
+
+    def _browser_folder(self) -> str:
+        path = self.file_browser.path_bar.text().strip()
+        return path if path and os.path.isdir(path) else str(Path.home())
+
+    def _new_project(self, game: bool) -> None:
+        """Scaffold a project with `frankiec new [--game] <name>`."""
+        if not self._require_frankiec():
+            return
+        title = "New Game Project" if game else "New Project"
+        name, ok = QInputDialog.getText(self, title, "Project name:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
+            QMessageBox.warning(
+                self, title,
+                "Use letters, digits, '_', '-' or '.' for the project name.",
+            )
+            return
+        parent_dir = QFileDialog.getExistingDirectory(
+            self, f"{title} — create '{name}' inside", self._browser_folder()
+        )
+        if not parent_dir:
+            return
+        if os.path.exists(os.path.join(parent_dir, name)):
+            QMessageBox.warning(
+                self, title, f"'{name}' already exists in {parent_dir}."
+            )
+            return
+
+        args = ["new"] + (["--game"] if game else []) + [name]
+        self.bottom_tabs.setCurrentWidget(self.terminal)
+        self.terminal.write(f"\n> frankiec {' '.join(args)}")
+        frankie_cli.run_async(
+            self, args,
+            lambda out, code: self._on_scaffold_done(
+                out, code, os.path.join(parent_dir, name)
+            ),
+            cwd=parent_dir,
+        )
+
+    def _on_scaffold_done(self, output: str, code: int, target: str) -> None:
+        text = frankie_cli.strip_ansi(output).strip("\n")
+        if text:
+            self.terminal.write(text)
+        if code != 0:
+            self.terminal.write(f"[frankiec exited with code {code}]")
+            return
+        self._open_created(target)
+
+    def _open_created(self, target: str) -> None:
+        """Show a freshly created project folder or file in the IDE."""
+        if os.path.isdir(target):
+            self.file_browser.navigate_to(target)
+            main = os.path.join(target, "main.fk")
+            if os.path.isfile(main):
+                self._open_file(Path(main))
+        elif os.path.isfile(target):
+            self.file_browser.navigate_to(os.path.dirname(target))
+            self._open_file(Path(target))
+
+    def _browse_examples(self) -> None:
+        """List what `frankiec examples` ships with and copy one out."""
+        if not self._require_frankiec():
+            return
+        self.status.showMessage("Listing bundled examples...")
+        frankie_cli.run_async(self, ["examples"], self._on_examples_listed)
+
+    def _on_examples_listed(self, output: str, code: int) -> None:
+        self.status.clearMessage()
+        entries = []
+        for line in frankie_cli.strip_ansi(output).splitlines():
+            m = re.match(r"\s*(🎮|📄)\s+(\S+)\s*(.*)$", line)
+            if m:
+                icon, name, desc = m.groups()
+                label = f"{icon} {name}" + (f" — {desc.strip()}" if desc.strip() else "")
+                entries.append((label, name))
+        if code != 0 or not entries:
+            QMessageBox.information(
+                self, "Bundled Examples",
+                "No bundled examples were reported by frankiec.\n"
+                "('frankiec examples' needs Frankie v1.20.1 or newer.)",
+            )
+            return
+        label, ok = QInputDialog.getItem(
+            self, "Bundled Examples", "Copy which example?",
+            [entry[0] for entry in entries], 0, False,
+        )
+        if not ok:
+            return
+        name = dict(entries)[label]
+        dest = QFileDialog.getExistingDirectory(
+            self, f"Copy '{name}' into", self._browser_folder()
+        )
+        if not dest:
             return
         self.bottom_tabs.setCurrentWidget(self.terminal)
-        provider = self.language_provider
-        old_mode = getattr(provider, '_mode', 'run')
-        if hasattr(provider, '_mode'):
-            provider._mode = 'bundle'
-        provider.run(editor.toPlainText(), self.terminal)
-        if hasattr(provider, '_mode'):
-            provider._mode = old_mode
+        self.terminal.write(f"\n> frankiec examples {name}")
+        frankie_cli.run_async(
+            self, ["examples", name],
+            lambda out, rc: self._on_example_copied(out, rc, dest, name),
+            cwd=dest,
+        )
+
+    def _on_example_copied(self, output: str, code: int, dest: str, name: str) -> None:
+        text = frankie_cli.strip_ansi(output).strip("\n")
+        if text:
+            self.terminal.write(text)
+        if code != 0:
+            return
+        project = os.path.join(dest, name)
+        self._open_created(project if os.path.isdir(project) else project + ".fk")
+
+    # ── frankiec discovery / version ──────────────────────────────────────
+
+    def _refresh_frankie_version(self) -> None:
+        if not frankie_cli.is_available():
+            self.version_label.setText("Frankie: not found")
+            self.version_label.setToolTip(frankie_cli.NOT_FOUND_MESSAGE)
+            return
+        self.version_label.setToolTip(frankie_cli.find_frankiec() or "")
+        frankie_cli.query_version(self, self._on_frankie_version)
+
+    def _on_frankie_version(self, version) -> None:
+        if version is None:
+            self.version_label.setText("Frankie: version unknown")
+        else:
+            self.version_label.setText(
+                f"Frankie {frankie_cli.version_string(version)}"
+            )
+
+    def _prompt_for_frankiec(self) -> None:
+        """Ask the user where Frankie lives and remember the answer."""
+        reply = QMessageBox.question(
+            self, "Frankie not found",
+            "Stitch could not find the Frankie compiler (frankiec).\n\n"
+            "Locate your Frankie folder now? You can also set it later in "
+            "Edit → Preferences → Frankie.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        folder = QFileDialog.getExistingDirectory(
+            self, "Locate the Frankie folder", str(Path.home())
+        )
+        if not folder:
+            return
+        frankie_cli.set_configured_path(folder)
+        if not frankie_cli.is_available():
+            frankie_cli.set_configured_path("")
+            QMessageBox.warning(
+                self, "Frankie not found",
+                f"No frankiec launcher or frankiec.py in:\n{folder}",
+            )
+            return
+        self.settings_manager.settings.frankie.frankiec_path = folder
+        self.settings_manager.save()
+        self._refresh_frankie_version()
+        self.stitch_manager.refresh_list()
 
     def _auto_check_on_save(self) -> None:
         """Auto-run check on save if file has .fk extension."""
@@ -524,7 +794,6 @@ class MainWindow(QMainWindow):
         editor = self._current_editor()
         if editor is None:
             return
-        from PyQt6.QtGui import QTextCursor
         block = editor.document().findBlockByLineNumber(line_no - 1)
         if block.isValid():
             cursor = QTextCursor(block)
@@ -598,6 +867,10 @@ class MainWindow(QMainWindow):
             if isinstance(widget, CodeEditor):
                 widget.apply_settings(editor_settings)
         self.terminal.apply_settings(self.settings_manager.settings.terminal)
+        frankie_cli.set_configured_path(
+            self.settings_manager.settings.frankie.frankiec_path
+        )
+        self._refresh_frankie_version()
 
     def _show_about(self) -> None:
         about_box = QMessageBox(self)
@@ -699,5 +972,6 @@ class MainWindow(QMainWindow):
                 if reply != QMessageBox.StandardButton.Yes:
                     event.ignore()
                     return
+        self.language_provider.stop()
         self._save_window_state()
         event.accept()

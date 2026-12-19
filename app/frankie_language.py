@@ -7,21 +7,24 @@ Supports multiple execution modes via a toolbar combo box:
   - Format  — frankiec fmt --write <file>
   - Build   — frankiec build <file>
   - Bundle  — frankiec bundle <file>
+  - Test + Coverage — frankiec test --coverage <file>
+
+Keyword and builtin lists track Frankie v1.22 (the frozen "Book" version).
 """
 
 from __future__ import annotations
 
 import os
 import re
-import shutil
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, List, Optional
 
 from PyQt6.QtCore import QProcess, QSettings
 from PyQt6.QtGui import QTextDocument
 from PyQt6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QWidget
 
+from app import frankie_cli
 from app.language import LanguageProvider
 from app.syntax import HighlightRule, RuleBasedHighlighter, keyword_rule
 from app.themes import SyntaxColors
@@ -32,8 +35,8 @@ FRANKIE_CONTROL_KEYWORDS = [
     "def", "end", "if", "elsif", "else", "unless", "while", "until", "for",
     "in", "do", "begin", "rescue", "ensure", "case", "when", "return", "next",
     "break", "raise", "require", "stitch", "import", "error", "test", "enum",
-    "benchmark", "breakpoint", "spawn", "timeout", "loop", "const", "record",
-    "then",
+    "benchmark", "breakpoint", "spawn", "timeout", "await", "loop", "const",
+    "record", "then",
 ]
 
 FRANKIE_PRINT_KEYWORDS = ["puts", "print", "p", "pp"]
@@ -44,14 +47,28 @@ FRANKIE_BUILTINS = [
     # Math & stats
     "sum", "mean", "median", "stdev", "variance", "min", "max", "abs", "sqrt",
     "floor", "ceil", "clamp", "seq", "linspace", "rep", "round",
+    # Math intrinsics (v1.22)
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+    "exp", "log", "log10", "log2", "factorial", "gcd", "lcm",
+    # Matrix math (v1.22)
+    "matrix_new", "matrix_identity", "matrix_shape", "matrix_transpose",
+    "matrix_scale", "matrix_multiply",
+    # Complex numbers (v1.22)
+    "complex_new", "complex_real", "complex_imag", "complex_conj",
+    "complex_abs",
+    # Random
+    "rand", "rand_int", "rand_float", "rand_seed", "random", "sample",
+    "shuffle",
     # Type
     "length", "vec", "to_int", "to_float", "to_str",
     "is_integer", "is_float", "is_string", "is_vector", "is_nil", "is_bool",
+    # Collections
+    "zip", "unzip",
     # I/O
     "input", "input_int", "input_float",
-    "file_read", "file_write", "file_append", "file_lines", "file_exists",
-    "file_delete", "file_rename", "file_copy", "file_mkdir",
-    "dir_exists", "dir_list",
+    "file_read", "file_read_base64", "file_write", "file_append",
+    "file_lines", "file_exists", "file_delete", "file_rename", "file_copy",
+    "file_mkdir", "dir_exists", "dir_list",
     # String
     "paste", "sprintf", "template", "format",
     # Regex
@@ -59,34 +76,45 @@ FRANKIE_BUILTINS = [
     # JSON / CSV
     "json_parse", "json_dump", "json_encode", "json_read", "json_write",
     "csv_parse", "csv_dump", "csv_read", "csv_write",
-    # HTTP
+    # HTTP / web
     "http_get", "http_post", "http_put", "http_delete",
     "web_app", "response", "json_response", "html_response", "halt",
+    "redirect", "render", "render_file", "partial", "session",
     "ws_connect",
     # Database
     "db_open",
     # Date/time
-    "now", "today", "date_from", "date_parse",
+    "now", "today", "date_from", "date_parse", "clock_ms",
     # System
-    "exit", "argv", "env", "shell", "dotenv",
+    "exit", "argv", "env", "shell", "exec_cmd", "dotenv",
+    # Terminal primitives (v1.20)
+    "term_raw_on", "term_raw_off", "term_key", "term_size", "term_clear",
+    "term_render", "term_hide_cursor", "term_show_cursor", "term_is_tty",
+    "beep",
     # Path
     "path_join", "path_dirname", "path_basename", "path_extname",
     "path_stem", "path_absolute", "path_expand",
     # URL
     "url_encode", "url_decode",
     # Testing
-    "assert_eq", "assert_true", "assert_false", "assert_nil", "assert_not_nil",
+    "assert_eq", "assert_neq", "assert_true", "assert_nil", "assert_not_nil",
     "assert_match", "assert_raises", "assert_raises_typed", "assert_approx_eq",
-    "assert_in", "run_tests",
+    "assert_in", "run_tests", "stub", "unstub",
     # Crypto / encoding
-    "hmac_sign", "base64_encode", "base64_decode",
+    "hmac_sign", "hmac_verify", "base64_encode", "base64_decode",
     # Network
-    "tcp_serve", "tcp_connect", "udp_send",
+    "tcp_serve", "tcp_connect", "tcp_listen", "udp_send", "udp_listen",
     # Misc
-    "sleep", "times", "parallel_map", "type_of",
+    "sleep", "times", "parallel_map",
 ]
 
-FRANKIE_CONSTANTS = ["true", "false", "nil"]
+FRANKIE_CONSTANTS = ["true", "false", "nil", "PI", "E"]
+
+# Gradual type annotations (v1.19): def area(w: Float, h: Float = 1.0)
+FRANKIE_TYPE_NAMES = [
+    "Int", "Integer", "Float", "Number", "String", "Str", "Bool", "Boolean",
+    "Vector", "Hash", "Lambda", "Range", "Nil", "Any",
+]
 
 # ── Auto-indent / auto-dedent keyword sets ───────────────────────────────────
 
@@ -117,6 +145,9 @@ def _frankie_rules() -> List[HighlightRule]:
         # Constants
         keyword_rule(FRANKIE_CONSTANTS, "literal"),
 
+        # Type annotation names
+        keyword_rule(FRANKIE_TYPE_NAMES, "builtin"),
+
         # Numbers: scientific notation, underscored, floats, integers
         HighlightRule(re.compile(r"\b\d[\d_]*\.[\d_]*(?:[eE][+-]?\d+)?\b"), "number"),
         HighlightRule(re.compile(r"\b\d[\d_]*[eE][+-]?\d+\b"), "number"),
@@ -137,7 +168,7 @@ def _frankie_rules() -> List[HighlightRule]:
         # Comments
         HighlightRule(re.compile(r"#(?!\{).*$"), "comment"),
 
-        # Symbols (:name)
+        # Symbols (:name) — also loop labels: `loop :outer do`, `break :outer`
         HighlightRule(re.compile(r":[a-zA-Z_][a-zA-Z0-9_]*"), "literal"),
 
         # Pipe operator
@@ -182,33 +213,24 @@ MODES = {
     "fmt":    "Format",
     "build":  "Build",
     "bundle": "Bundle",
+    "coverage": "Test + Coverage",
 }
 
+# Modes that only make sense against a real saved file (they write next to it)
+MODES_REQUIRING_FILE = {"fmt", "build", "bundle"}
+
+# Programs using these need a real tty, which the Console panel is not.
+_NEEDS_TTY_RE = re.compile(
+    r'^\s*stitch\s+["\']frankiegame["\']|\bterm_raw_on\b|\bterm_key\b',
+    re.M,
+)
+
+
+def needs_tty(source: str) -> bool:
+    """True if the program uses the terminal game engine / raw key input."""
+    return bool(_NEEDS_TTY_RE.search(source))
+
 DEFAULT_MODE = "run"
-
-
-def _find_frankiec() -> str:
-    """Locate the frankiec.py entry point.
-
-    Search order:
-      1. `frankiec` on PATH (installed via install.py)
-      2. Known Frankie repo location
-      3. Fall back to 'frankiec' and hope for the best
-    """
-    # Check if frankiec wrapper is on PATH
-    which = shutil.which("frankiec")
-    if which:
-        return which
-
-    # Known repo location
-    known_path = os.path.expanduser(
-        "~/Dropbox/Programming/Languages_and_Code/Programming_Projects/"
-        "Programming_Tools/LANGUAGES/Frankie/frankiec.py"
-    )
-    if os.path.exists(known_path):
-        return known_path
-
-    return "frankiec"
 
 
 class FrankieLanguageProvider(LanguageProvider):
@@ -220,7 +242,7 @@ class FrankieLanguageProvider(LanguageProvider):
         self._mode = saved if saved in MODES else DEFAULT_MODE
         self._process: Optional[QProcess] = None
         self._temp_path: Optional[Path] = None
-        self._frankiec = _find_frankiec()
+        self._on_finished_callback: Optional[Callable[[int], None]] = None
 
     @property
     def name(self) -> str:
@@ -268,16 +290,40 @@ class FrankieLanguageProvider(LanguageProvider):
             self._settings.setValue("frankie/mode", key)
 
     def run(self, source: str, terminal) -> None:
-        """Execute source in the currently selected mode."""
+        """Execute source in the currently selected toolbar mode."""
+        self.run_mode(self._mode, source, terminal)
+
+    def run_mode(
+        self,
+        mode: str,
+        source: str,
+        terminal,
+        on_finished: Optional[Callable[[int], None]] = None,
+    ) -> bool:
+        """Execute source in an explicit mode. Returns False if nothing ran.
+
+        on_finished(exit_code) is called when the process ends.
+        """
+        if mode not in MODES:
+            mode = DEFAULT_MODE
         self._stop_process()
 
-        # Determine the file to operate on
-        # If terminal's parent (the main window) has a current editor with a
-        # saved file path, use that directly. Otherwise, write to a temp file.
+        if not frankie_cli.is_available():
+            terminal.write(f"\n[error] {frankie_cli.NOT_FOUND_MESSAGE}")
+            return False
+
+        # If the main window's current editor has a saved file path, operate
+        # on that file directly. Otherwise, write the buffer to a temp file.
         file_path = self._get_current_file_path(terminal)
         using_temp = False
 
         if file_path is None:
+            if mode in MODES_REQUIRING_FILE:
+                terminal.write(
+                    f"\n[{MODES[mode]}] Save the file first — this mode "
+                    "writes its result next to the source file."
+                )
+                return False
             tmp = tempfile.NamedTemporaryFile(
                 mode="w", suffix=".fk", delete=False, encoding="utf-8"
             )
@@ -289,42 +335,56 @@ class FrankieLanguageProvider(LanguageProvider):
         else:
             file_path = str(file_path)
 
-        # Build the command arguments based on mode
-        args = self._build_args(file_path)
+        args = self._build_args(mode, file_path)
 
-        terminal.write(f"\n> {MODES[self._mode]} ({os.path.basename(file_path)})")
+        terminal.write(f"\n> {MODES[mode]} ({os.path.basename(file_path)})")
+        if mode == "run" and needs_tty(source):
+            terminal.write(
+                "[note] This program uses terminal key input (frankiegame / "
+                "term_key), which needs a real terminal. Use Frankie → Run in "
+                "External Terminal to play it."
+            )
 
         process = QProcess()
-
-        # Determine if frankiec is a Python script or a wrapper
-        if self._frankiec.endswith(".py"):
-            process.setProgram("python3")
-            process.setArguments([self._frankiec] + args)
-        else:
-            process.setProgram(self._frankiec)
-            process.setArguments(args)
+        frankie_cli.configure_process(process, args)
 
         # Set working directory to the file's directory
         if not using_temp:
             process.setWorkingDirectory(os.path.dirname(file_path))
 
+        self._on_finished_callback = on_finished
         self._wire_process(process, terminal)
         self._process = process
         process.start()
+        return True
 
-    def _build_args(self, file_path: str) -> List[str]:
-        """Build frankiec CLI arguments for the current mode."""
-        if self._mode == "run":
-            return ["run", file_path]
-        elif self._mode == "test":
+    def is_running(self) -> bool:
+        return (
+            self._process is not None
+            and self._process.state() != QProcess.ProcessState.NotRunning
+        )
+
+    def stop(self, terminal=None) -> None:
+        """Kill the running program, if any."""
+        if self.is_running():
+            self._stop_process()
+            if terminal is not None:
+                terminal.write("\n[Process stopped]")
+
+    @staticmethod
+    def _build_args(mode: str, file_path: str) -> List[str]:
+        """Build frankiec CLI arguments for a mode."""
+        if mode == "test":
             return ["test", file_path]
-        elif self._mode == "check":
+        elif mode == "coverage":
+            return ["test", "--coverage", file_path]
+        elif mode == "check":
             return ["check", file_path]
-        elif self._mode == "fmt":
+        elif mode == "fmt":
             return ["fmt", "--write", file_path]
-        elif self._mode == "build":
+        elif mode == "build":
             return ["build", file_path]
-        elif self._mode == "bundle":
+        elif mode == "bundle":
             return ["bundle", file_path]
         return ["run", file_path]
 
@@ -363,29 +423,57 @@ class FrankieLanguageProvider(LanguageProvider):
             lambda code, _status: self._on_finished(code, terminal)
         )
         process.errorOccurred.connect(
-            lambda _err: terminal.write(f"[error] {process.errorString()}")
+            lambda err: self._on_error(err, process, terminal)
         )
+
+    def _on_error(self, err, process: QProcess, terminal) -> None:
+        terminal.write(f"[error] {process.errorString()}")
+        if err == QProcess.ProcessError.FailedToStart:
+            # `finished` is never emitted for a process that didn't start.
+            terminal.write(f"[error] {frankie_cli.NOT_FOUND_MESSAGE}")
+            self._cleanup_temp_files()
+            self._process = None
+            self._on_finished_callback = None
 
     def _forward_output(self, process: QProcess, terminal) -> None:
         data = bytes(process.readAllStandardOutput().data())
         if data:
-            terminal.write(data.decode("utf-8", errors="replace").rstrip("\n"))
+            terminal.write(
+                frankie_cli.strip_ansi(
+                    data.decode("utf-8", errors="replace")
+                ).rstrip("\n")
+            )
 
     def _forward_error(self, process: QProcess, terminal) -> None:
         data = bytes(process.readAllStandardError().data())
         if data:
-            terminal.write(data.decode("utf-8", errors="replace").rstrip("\n"))
+            terminal.write(
+                frankie_cli.strip_ansi(
+                    data.decode("utf-8", errors="replace")
+                ).rstrip("\n")
+            )
 
     def _on_finished(self, exit_code: int, terminal) -> None:
         terminal.write(f"\n[Process exited with code {exit_code}]")
         self._cleanup_temp_files()
         self._process = None
+        callback, self._on_finished_callback = self._on_finished_callback, None
+        if callback is not None:
+            callback(exit_code)
 
     def _stop_process(self) -> None:
-        if self._process is not None:
-            self._process.kill()
-            self._process.waitForFinished(1000)
-            self._process = None
+        process, self._process = self._process, None
+        self._on_finished_callback = None
+        if process is not None:
+            # Disconnect first so the killed process's `finished` signal
+            # can't clobber the state of the run that replaces it.
+            try:
+                process.finished.disconnect()
+                process.errorOccurred.disconnect()
+            except TypeError:
+                pass
+            process.kill()
+            process.waitForFinished(1000)
         self._cleanup_temp_files()
 
     def _cleanup_temp_files(self) -> None:

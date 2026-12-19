@@ -7,11 +7,12 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QTabWidget, QWidget,
     QLabel, QSpinBox, QCheckBox, QComboBox, QPushButton,
     QGroupBox, QFormLayout, QTreeWidget, QTreeWidgetItem,
-    QHeaderView, QFontComboBox, QColorDialog,
+    QHeaderView, QFontComboBox, QColorDialog, QLineEdit, QFileDialog,
 )
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 
+from app import frankie_cli
 from app.settings import SettingsManager
 from app.themes import ThemeManager
 
@@ -32,9 +33,15 @@ SHORTCUTS = [
     ("Edit", "Dedent Selection", "Shift+Tab"),
     ("Edit", "Comment Selection", "Ctrl+/"),
     ("Edit", "Preferences", "Ctrl+,"),
-    ("View", "Toggle File Browser", "Ctrl+B"),
-    ("View", "Toggle Console", "Ctrl+`"),
-    ("Run", "Run", "F5"),
+    ("Edit", "Indent Selection", "Ctrl+]"),
+    ("Edit", "Dedent Selection", "Ctrl+["),
+    ("Frankie", "Run", "Ctrl+R"),
+    ("Frankie", "Run in External Terminal", "Ctrl+Shift+R"),
+    ("Frankie", "Stop", "Ctrl+."),
+    ("Frankie", "Test", "Ctrl+T"),
+    ("Frankie", "Check (Lint)", "Ctrl+Shift+C"),
+    ("Frankie", "Format", "Ctrl+Shift+F"),
+    ("Frankie", "Build to Python", "Ctrl+Shift+B"),
 ]
 
 
@@ -60,6 +67,7 @@ class SettingsDialog(QDialog):
         self.tabs = QTabWidget()
         self.tabs.addTab(self._create_editor_tab(), "Editor")
         self.tabs.addTab(self._create_console_tab(), "Console")
+        self.tabs.addTab(self._create_frankie_tab(), "Frankie")
         self.tabs.addTab(self._create_theme_tab(), "Theme")
         self.tabs.addTab(self._create_shortcuts_tab(), "Shortcuts")
         layout.addWidget(self.tabs)
@@ -177,6 +185,75 @@ class SettingsDialog(QDialog):
         layout.addStretch()
         return tab
 
+    def _create_frankie_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+
+        group = QGroupBox("Frankie Compiler (frankiec)")
+        group_layout = QVBoxLayout()
+
+        hint = QLabel(
+            "Location of the frankiec launcher, frankiec.py, or the Frankie "
+            "install folder. Leave empty to auto-detect (FRANKIEC environment "
+            "variable, then PATH)."
+        )
+        hint.setWordWrap(True)
+        group_layout.addWidget(hint)
+
+        path_row = QHBoxLayout()
+        self.frankiec_path_input = QLineEdit()
+        self.frankiec_path_input.setPlaceholderText("auto-detect")
+        self.frankiec_path_input.textChanged.connect(self._update_frankiec_status)
+        path_row.addWidget(self.frankiec_path_input, stretch=1)
+
+        browse_file_btn = QPushButton("File...")
+        browse_file_btn.clicked.connect(self._browse_frankiec_file)
+        path_row.addWidget(browse_file_btn)
+
+        browse_dir_btn = QPushButton("Folder...")
+        browse_dir_btn.clicked.connect(self._browse_frankiec_folder)
+        path_row.addWidget(browse_dir_btn)
+        group_layout.addLayout(path_row)
+
+        self.frankiec_status_label = QLabel("")
+        self.frankiec_status_label.setWordWrap(True)
+        group_layout.addWidget(self.frankiec_status_label)
+
+        group.setLayout(group_layout)
+        layout.addWidget(group)
+        layout.addStretch()
+        return tab
+
+    def _browse_frankiec_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Locate frankiec", self.frankiec_path_input.text()
+        )
+        if path:
+            self.frankiec_path_input.setText(path)
+
+    def _browse_frankiec_folder(self) -> None:
+        path = QFileDialog.getExistingDirectory(
+            self, "Locate the Frankie folder", self.frankiec_path_input.text()
+        )
+        if path:
+            self.frankiec_path_input.setText(path)
+
+    def _update_frankiec_status(self) -> None:
+        """Show what the path in the field (not yet applied) would resolve to."""
+        saved = frankie_cli.configured_path()
+        frankie_cli.set_configured_path(self.frankiec_path_input.text())
+        try:
+            resolved = frankie_cli.find_frankiec()
+        finally:
+            frankie_cli.set_configured_path(saved)
+        if resolved:
+            self.frankiec_status_label.setText(f"✓ Will use: {resolved}")
+        else:
+            self.frankiec_status_label.setText(
+                "✗ frankiec not found — Run, Check, REPL, Stitch Manager "
+                "and Docs will not work until this is set."
+            )
+
     def _create_theme_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
@@ -231,6 +308,9 @@ class SettingsDialog(QDialog):
         self._console_fg_override = s.terminal.foreground_color
         self._console_bg_override = s.terminal.background_color
         self._update_console_swatches()
+
+        self.frankiec_path_input.setText(s.frankie.frankiec_path)
+        self._update_frankiec_status()
 
         theme_idx = self.ui_theme_combo.findData(self.theme_manager.current_theme_name())
         if theme_idx >= 0:
@@ -291,6 +371,8 @@ class SettingsDialog(QDialog):
         s.terminal.font_size = self.console_font_size_spin.value()
         s.terminal.foreground_color = self._console_fg_override
         s.terminal.background_color = self._console_bg_override
+
+        s.frankie.frankiec_path = self.frankiec_path_input.text().strip()
 
         new_theme = self.ui_theme_combo.currentData()
         if new_theme:
